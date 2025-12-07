@@ -16,6 +16,9 @@ struct SignUpView: View {
     @State private var familyName = ""
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var showErrorAlert = false
+    @State private var showVerificationSheet = false
+    @State private var registeredEmail: String?
 
     private let authService = AuthService.shared
 
@@ -48,13 +51,6 @@ struct SignUpView: View {
                         .textContentType(.newPassword)
                 }
 
-                if let error = errorMessage {
-                    Section {
-                        Text(error)
-                            .foregroundStyle(.red)
-                    }
-                }
-
                 Section {
                     Button(action: signUp) {
                         if isLoading {
@@ -84,6 +80,19 @@ struct SignUpView: View {
                     }
                 }
             }
+            .alert("Registration Error", isPresented: $showErrorAlert) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(errorMessage ?? "An error occurred")
+            }
+            .sheet(isPresented: $showVerificationSheet) {
+                if let email = registeredEmail {
+                    EmailVerificationView(email: email) {
+                        // Verification successful - dismiss SignUpView
+                        dismiss()
+                    }
+                }
+            }
         }
     }
 
@@ -95,16 +104,23 @@ struct SignUpView: View {
 
         Task {
             do {
-                try await authService.register(
+                let result = try await authService.register(
                     email: email,
                     password: password,
                     familyName: familyName
                 )
-                dismiss()
+
+                // Registration successful - show verification screen
+                if result.requiresVerification {
+                    registeredEmail = result.email
+                    showVerificationSheet = true
+                }
             } catch let error as APIError {
                 errorMessage = error.errorDescription
+                showErrorAlert = true
             } catch {
                 errorMessage = error.localizedDescription
+                showErrorAlert = true
             }
             isLoading = false
         }

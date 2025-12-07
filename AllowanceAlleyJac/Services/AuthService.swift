@@ -49,18 +49,39 @@ class AuthService {
             familyId: response.data.user.familyId,
             token: response.data.token
         )
+
+        // Use effectiveDate from login response if present, otherwise fetch it
+        if let dateString = response.data.effectiveDate,
+           let date = parseEffectiveDate(dateString) {
+            EffectiveDateManager.shared.setDate(date)
+            print("DEBUG - Using effectiveDate from login response: \(dateString)")
+        } else {
+            // Fallback to fetching from /effective-date endpoint
+            await fetchEffectiveDate()
+        }
     }
 
     // MARK: - Child Login
 
-    func childLogin(familyEmail: String, pin: String) async throws {
+    /// Fetch list of children for a family by parent email (no auth required)
+    func fetchChildren(forFamilyEmail email: String) async throws -> [FamilyChildrenResponse.ChildInfo] {
+        let response: FamilyChildrenResponse = try await APIClient.shared.getRaw("/family-children?email=\(email.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? email)")
+
+        if let error = response.error {
+            throw APIError.serverError(message: error)
+        }
+
+        return response.children ?? []
+    }
+
+    func childLogin(familyEmail: String, childId: String, pin: String) async throws {
         isLoading = true
         errorMessage = nil
 
         defer { isLoading = false }
 
         // Server expects raw PIN, it will hash it
-        let request = ChildLoginRequest(familyEmail: familyEmail, pin: pin)
+        let request = ChildLoginRequest(familyEmail: familyEmail, childId: childId, pin: pin)
         let response: APIResponse<ChildLoginData> = try await APIClient.shared.post("/auth/child-login", body: request)
 
         await APIClient.shared.setToken(response.data.token)
@@ -74,11 +95,23 @@ class AuthService {
             familyId: response.data.user.familyId,
             token: response.data.token
         )
+
+        // Use effectiveDate from login response if present, otherwise fetch it
+        if let dateString = response.data.effectiveDate,
+           let date = parseEffectiveDate(dateString) {
+            EffectiveDateManager.shared.setDate(date)
+            print("DEBUG - Using effectiveDate from child login response: \(dateString)")
+        } else {
+            // Fallback to fetching from /effective-date endpoint
+            await fetchEffectiveDate()
+        }
     }
 
     // MARK: - Registration
 
-    func register(email: String, password: String, familyName: String) async throws {
+    /// Register a new family account
+    /// Returns RegisterData with requiresVerification=true - user must verify email before logging in
+    func register(email: String, password: String, familyName: String) async throws -> RegisterData {
         isLoading = true
         errorMessage = nil
 
@@ -91,17 +124,22 @@ class AuthService {
         )
         let response: APIResponse<RegisterData> = try await APIClient.shared.post("/auth/register", body: request)
 
-        await APIClient.shared.setToken(response.data.token)
+        // Registration now requires email verification - don't set user yet
+        return response.data
+    }
 
-        currentUser = AppUser(
-            id: response.data.user.id,
-            email: response.data.user.email,
-            familyName: response.data.user.familyName,
-            childName: nil,
-            role: response.data.user.role,
-            familyId: response.data.user.familyId,
-            token: response.data.token
-        )
+    /// Verify email with 6-digit code sent to user's email
+    /// Does not log in the user - they must log in manually after verification
+    func verifyEmail(email: String, code: String) async throws {
+        isLoading = true
+        errorMessage = nil
+
+        defer { isLoading = false }
+
+        let request = VerifyEmailRequest(email: email, code: code)
+        // Just verify - don't store token or set currentUser
+        // User will need to log in after verification
+        let _: APIResponse<VerifyEmailData> = try await APIClient.shared.post("/auth/verify-email", body: request)
     }
 
     // MARK: - Sign Out
@@ -130,9 +168,92 @@ class AuthService {
                 familyId: response.data.familyId,
                 token: token
             )
+
+            // Fetch effective date from server
+            await fetchEffectiveDate()
         } catch {
             // Token invalid, clear it
             await APIClient.shared.setToken(nil)
         }
     }
+
+    // MARK: - Effective Date
+
+    /// Fetch effective date (requires authentication)
+    func fetchEffectiveDate() async {
+        do {
+            let response: APIResponse<EffectiveDateData> = try await APIClient.shared.get("/effective-date")
+            if let dateString = response.data.effectiveDate,
+               let date = parseEffectiveDate(dateString) {
+                EffectiveDateManager.shared.setDate(date)
+            } else if response.data.isUsingSystemDate {
+                EffectiveDateManager.shared.useSystemDate()
+            }
+        } catch {
+            // If we can't fetch effective date, use system date
+            print("DEBUG - Failed to fetch effective date: \(error)")
+        }
+    }
+
+    /// Fetch effective date from public endpoint (no auth required)
+    /// This matches the browser behavior where the login page pre-fills the date
+    func fetchEffectiveDatePublic() async {
+        do {
+            // This endpoint should return the most recent EFFECTIVE_DATE_* without auth
+            let response: APIResponse<EffectiveDateData> = try await APIClient.shared.get("/effective-date")
+            if let dateString = response.data.effectiveDate,
+               let date = parseEffectiveDate(dateString) {
+                EffectiveDateManager.shared.setDate(date)
+                print("DEBUG - Fetched public effective date: \(dateString)")
+            } else if response.data.isUsingSystemDate {
+                EffectiveDateManager.shared.useSystemDate()
+                print("DEBUG - Using system date (no effective date set)")
+            }
+        } catch {
+            // If we can't fetch effective date, use system date
+            print("DEBUG - Failed to fetch public effective date: \(error)")
+            EffectiveDateManager.shared.useSystemDate()
+        }
+    }
+
+    func setEffectiveDate(_ date: Date) async throws {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        let dateString = formatter.string(from: date)
+
+        let request = SetEffectiveDateRequest(effectiveDate: dateString)
+        let _: APIResponse<EffectiveDateResponse> = try await APIClient.shared.post("/effective-date", body: request)
+        EffectiveDateManager.shared.setDate(date)
+    }
+
+    func clearEffectiveDate() async throws {
+        try await APIClient.shared.delete("/effective-date")
+        EffectiveDateManager.shared.useSystemDate()
+    }
+
+    // MARK: - Private Helpers
+
+    private func parseEffectiveDate(_ dateString: String) -> Date? {
+        // Parse yyyy-MM-dd format in LOCAL timezone to avoid off-by-one day issues
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.timeZone = TimeZone.current  // Use local timezone, not UTC
+        return formatter.date(from: dateString)
+    }
+}
+
+// MARK: - Effective Date Types
+
+struct EffectiveDateData: Decodable {
+    let effectiveDate: String?
+    let isUsingSystemDate: Bool
+}
+
+struct SetEffectiveDateRequest: Encodable {
+    let effectiveDate: String
+}
+
+struct EffectiveDateResponse: Decodable {
+    let effectiveDate: String
+    let message: String
 }

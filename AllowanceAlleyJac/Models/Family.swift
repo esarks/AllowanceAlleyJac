@@ -39,7 +39,7 @@ struct FamilyMember: Codable, Identifiable {
 
 struct AddMemberRequest: Encodable {
     let childName: String
-    let age: Int?
+    let birthdate: String?
     let pin: String
 }
 

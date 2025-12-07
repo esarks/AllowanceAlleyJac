@@ -44,10 +44,11 @@ struct LoginRequest: Encodable {
     let password: String
 }
 
-/// Actual data inside: { "token": "...", "user": {...} }
+/// Actual data inside: { "token": "...", "user": {...}, "effectiveDate": "2025-12-07" }
 struct LoginData: Decodable {
     let token: String
     let user: UserInfo
+    let effectiveDate: String?  // Optional - returned if a test date is saved
 
     struct UserInfo: Decodable {
         let id: String
@@ -61,13 +62,30 @@ struct LoginData: Decodable {
 /// Child login sends raw PIN, server hashes it
 struct ChildLoginRequest: Encodable {
     let familyEmail: String
+    let childId: String
     let pin: String
+}
+
+// MARK: - Family Children Types
+
+/// Response from /api/family-children?email=...
+struct FamilyChildrenResponse: Decodable {
+    let success: Bool
+    let familyId: String?
+    let children: [ChildInfo]?
+    let error: String?
+
+    struct ChildInfo: Decodable, Identifiable, Hashable {
+        let id: String
+        let name: String
+    }
 }
 
 /// Actual data for child login
 struct ChildLoginData: Decodable {
     let token: String
     let user: ChildUserInfo
+    let effectiveDate: String?  // Optional - returned if a test date is saved
 
     struct ChildUserInfo: Decodable {
         let id: String
@@ -84,15 +102,24 @@ struct RegisterRequest: Encodable {
     let familyName: String
 }
 
-/// Actual data for registration
+/// Registration response - now requires email verification
+/// Server returns: {"success":true,"data":{"requiresVerification":true,"email":"...","familyId":"...","familyName":"...","message":"..."}}
 struct RegisterData: Decodable {
+    let requiresVerification: Bool
+    let email: String
+    let familyId: String
+    let familyName: String
+    let message: String
+}
+
+/// Email verification request
+struct VerifyEmailRequest: Encodable {
+    let email: String
+    let code: String
+}
+
+/// Email verification response - returns token on success
+struct VerifyEmailData: Decodable {
     let token: String
     let user: LoginData.UserInfo
-    let family: FamilyInfo
-
-    struct FamilyInfo: Decodable {
-        let id: String
-        let name: String
-        let ownerId: String?
-    }
 }

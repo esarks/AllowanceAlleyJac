@@ -9,6 +9,7 @@ import SwiftUI
 
 struct ParentDashboardView: View {
     private let authService = AuthService.shared
+    private let dateManager = EffectiveDateManager.shared
 
     var body: some View {
         NavigationStack {
@@ -56,10 +57,8 @@ struct ParentDashboardView: View {
                         Label("Auth API: Working", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
 
-                        Text("Note: Family & Chores API endpoints return HTML instead of JSON. This needs to be fixed on the JAC server.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 4)
+                        Label("Family API: Working", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
                     }
                     .font(.subheadline)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -70,13 +69,13 @@ struct ParentDashboardView: View {
                     .padding(.horizontal)
 
                     // Effective Date Status
-                    if !EffectiveDateManager.shared.isUsingSystemDate {
+                    if !dateManager.isUsingSystemDate {
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Testing Mode", systemImage: "calendar.badge.clock")
                                 .font(.headline)
                                 .foregroundStyle(.orange)
 
-                            Text("Effective Date: \(EffectiveDateManager.shared.currentDate, style: .date)")
+                            Text("Effective Date: \(dateManager.currentDate, style: .date)")
                                 .font(.subheadline)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)

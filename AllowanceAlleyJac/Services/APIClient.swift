@@ -14,6 +14,7 @@ enum APIError: Error, LocalizedError {
     case decodingError(Error, String?)
     case networkError(Error)
     case unauthorized
+    case serverError(message: String)
 
     var errorDescription: String? {
         switch self {
@@ -32,6 +33,8 @@ enum APIError: Error, LocalizedError {
             return "Network error: \(error.localizedDescription)"
         case .unauthorized:
             return "Session expired. Please log in again."
+        case .serverError(let message):
+            return message
         }
     }
 }
@@ -78,6 +81,11 @@ actor APIClient {
     // MARK: - HTTP Methods
 
     func get<T: Decodable>(_ endpoint: String) async throws -> T {
+        return try await request("GET", endpoint)
+    }
+
+    /// GET request that returns the raw JSON response (not wrapped in APIResponse)
+    func getRaw<T: Decodable>(_ endpoint: String) async throws -> T {
         return try await request("GET", endpoint)
     }
 
@@ -162,7 +170,17 @@ actor APIClient {
 
 private struct EmptyResponse: Decodable {}
 
+/// Server error response format: {"success": false, "error": {"code": "...", "message": "..."}}
 private struct ErrorResponse: Decodable {
-    let message: String?
-    let error: String?
+    let success: Bool?
+    let error: ErrorDetail?
+
+    struct ErrorDetail: Decodable {
+        let code: String?
+        let message: String?
+    }
+
+    var message: String? {
+        error?.message
+    }
 }

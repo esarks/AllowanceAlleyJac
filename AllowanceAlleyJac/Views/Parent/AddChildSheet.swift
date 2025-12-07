@@ -11,7 +11,9 @@ struct AddChildSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var childName = ""
-    @State private var age = ""
+    @State private var birthdateText = ""
+    @State private var birthdate: Date?
+    @State private var showDatePicker = false
     @State private var pin = ""
     @State private var confirmPin = ""
     @State private var isLoading = false
@@ -19,6 +21,13 @@ struct AddChildSheet: View {
 
     let familyId: String
     let onAdd: (FamilyMember) -> Void
+
+    private let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.timeZone = TimeZone.current
+        return formatter
+    }()
 
     private var isFormValid: Bool {
         !childName.isEmpty &&
@@ -34,8 +43,41 @@ struct AddChildSheet: View {
                     TextField("Child's Name", text: $childName)
                         .textContentType(.name)
 
-                    TextField("Age (optional)", text: $age)
-                        .keyboardType(.numberPad)
+                    HStack {
+                        TextField("Birthdate (YYYY-MM-DD)", text: $birthdateText)
+                            .keyboardType(.numbersAndPunctuation)
+                            .onChange(of: birthdateText) { _, newValue in
+                                // Try to parse the date as user types
+                                if let date = dateFormatter.date(from: newValue) {
+                                    birthdate = date
+                                }
+                            }
+
+                        Button(action: { showDatePicker.toggle() }) {
+                            Image(systemName: "calendar")
+                                .foregroundStyle(.blue)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+
+                    if showDatePicker {
+                        DatePicker(
+                            "Select birthdate",
+                            selection: Binding(
+                                get: { birthdate ?? Date() },
+                                set: { newDate in
+                                    birthdate = newDate
+                                    birthdateText = dateFormatter.string(from: newDate)
+                                }
+                            ),
+                            displayedComponents: .date
+                        )
+                        .datePickerStyle(.graphical)
+                    }
+
+                    Text("Optional - used to calculate age")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section("PIN Code") {
@@ -97,8 +139,9 @@ struct AddChildSheet: View {
 
         Task {
             do {
-                let ageInt = Int(age)
-                let request = AddMemberRequest(childName: childName, age: ageInt, pin: pin)
+                // Use birthdate text if valid, otherwise nil
+                let birthdateString = birthdateText.isEmpty ? nil : birthdateText
+                let request = AddMemberRequest(childName: childName, birthdate: birthdateString, pin: pin)
                 let response: AddMemberResponse = try await APIClient.shared.post("/families/\(familyId)/members", body: request)
                 onAdd(response.member)
                 dismiss()
